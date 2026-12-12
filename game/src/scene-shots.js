@@ -83,7 +83,7 @@ export function buildShot(name, seed) {
       walkTo(run, tx, (target - tx) / maze.w);
     }
     clearParticles();
-    floatWord(run.player.x, run.player.y - 1.1, 'Dead end! Wrong turn +1', '#ff9b7a');
+    floatWord(run.player.x, run.player.y - 1.1, 'Dead end! Candle gutters', '#ff9b7a');
     run.shake = 0;
     // Break through with the pickaxe if a wall allows it.
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {

@@ -6,8 +6,8 @@ import { lightRadius } from './run-state.js';
 import { drawParticles } from './particles.js';
 import { BRASS, CHALK, COMPASS, EXIT, EXIT_GLOW, NIGHT, PAPER, PAPER_LINE, PAPER_SHADE, wallColours } from './palette.js';
 
-export const TILE = 36;
-const LIFT = 11; // how far wall tops stand above the paper
+export const TILE = 40;
+const LIFT = 12; // how far wall tops stand above the paper
 
 let fogCanvas = null;
 

@@ -133,9 +133,9 @@ try {
     const movesBefore = await evaluate('window.quillRun().moves');
     const screen = await evaluate(`(() => { const r = window.quillRun(); const w = innerWidth, h = innerHeight; const panelW = Math.round(Math.min(420, Math.max(340, w * 0.3))); return [w - panelW, h]; })()`);
     // Reproduce the camera: centre on Quill, clamped to the maze.
-    const pos = await evaluate(`(() => { const r = window.quillRun(); const T = 36; const vw = ${screen[0]}, vh = ${screen[1]}; const m = r.floor.maze;
+    const pos = await evaluate(`(() => { const r = window.quillRun(); const T = 40; const vw = ${screen[0]}, vh = ${screen[1]}; const m = r.floor.maze;
       const fit = (span, size, c) => span <= size ? (span - size) / 2 : Math.min(span - size, Math.max(0, c - size / 2));
-      const cx = fit(m.w * T, vw, (r.player.x + 0.5) * T); const cy = fit(m.h * T + 11, vh, (r.player.y + 0.5) * T) - 11;
+      const cx = fit(m.w * T, vw, (r.player.x + 0.5) * T); const cy = fit(m.h * T + 12, vh, (r.player.y + 0.5) * T) - 12;
       return [(${target[0]} + 0.5) * T - cx, (${target[1]} + 0.5) * T - cy]; })()`);
     await click(pos[0], pos[1]);
     await pause(1500);

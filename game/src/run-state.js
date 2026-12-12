@@ -6,6 +6,8 @@ import { EDGE, FLOOR, GATE, WALL, openNeighbours, tileAt, tileIndex } from './ma
 import { routeTo, searchFrom } from './pathfinding.js';
 
 export const STEP_SECONDS = 0.11;
+/** Walking into a dead end gutters the candle: the cost of a wrong turn, on top of the moves and time. */
+export const DEAD_END_OIL = 8;
 const BEST_KEY = 'quill-paperfold-best-v1';
 
 export function createRun(seed) {
@@ -120,6 +122,7 @@ export function tryMove(run, dx, dy) {
     run.wrong += 1;
     run.runWrong += 1;
     run.shake = 0.25;
+    run.oil = Math.max(0, run.oil - DEAD_END_OIL);
     run.events.push({ type: 'deadend', x: nx, y: ny });
   }
   relight(run);

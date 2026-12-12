@@ -52,8 +52,8 @@ function handleEvents() {
       burst(e.x, e.y, e.item === 'key' ? '#f2c14e' : '#7fa6ff', 16, 2.5);
       say(words[e.item]);
     } else if (e.type === 'deadend') {
-      floatWord(e.x, e.y, 'Dead end!', '#ff9b7a');
-      say('Dead end. Chalked on your map.');
+      floatWord(e.x, e.y, 'Dead end! Candle gutters', '#ff9b7a');
+      say('Dead end. The draft gutters your candle; chalked on your map.');
     } else if (e.type === 'break') {
       burst(e.x, e.y, '#d8c9a8', 26, 3.5);
       floatWord(e.x, e.y, 'Crunch!', '#f2c14e');
