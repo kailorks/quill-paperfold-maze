@@ -3,6 +3,7 @@
 import { createRandom, shuffle } from './seeded-random.js';
 import { braidLoops, carveMaze, findDeadEnds, FLOOR, GATE, tileAt, tileIndex, DIRECTIONS } from './maze-generator.js';
 import { routeTo, searchFrom } from './pathfinding.js';
+import { placeFolds } from './fold-levers.js';
 
 export const FLOOR_PLANS = [
   { name: 'The Margin', cols: 7, rows: 5, light: 6.5, loops: 0.0, key: false, picks: 1, compasses: 1, inkwells: 1, oilCost: 0.6 },
@@ -45,7 +46,14 @@ export function buildFloor(index, seed) {
   // Loops, but never around the exit, which stays a single doorway the gate can lock.
   const keep = new Set([tileIndex(maze, ex, ey), tileIndex(maze, sx, sy)]);
   for (const [dx, dy] of DIRECTIONS) keep.add(tileIndex(maze, ex + dx, ey + dy));
-  braidLoops(maze, random, plan.loops, keep);
+  const loopPassages = braidLoops(maze, random, plan.loops, keep);
+  // Loops add choices, not free shortcuts: close the newest ones while the exit sits under 85% of its
+  // loop-free distance, so every floor stays at least as long as its size promises.
+  const longest = fromStart.dist[tileIndex(maze, ex, ey)];
+  while (loopPassages.length > 0 && searchFrom(maze, sx, sy, passable(maze)).dist[tileIndex(maze, ex, ey)] < longest * 0.85) {
+    const [lx, ly] = loopPassages.pop();
+    maze.tiles[tileIndex(maze, lx, ly)] = 1;
+  }
 
   let gate = null;
   if (plan.key) {
@@ -99,5 +107,7 @@ export function buildFloor(index, seed) {
     par = searchFrom(maze, sx, sy, open).dist[tileIndex(maze, ex, ey)];
   }
 
-  return { index, plan, maze, start: [sx, sy], exit: [ex, ey], gate, key, items, deadEnds: dead, par };
+  const floor = { index, plan, maze, start: [sx, sy], exit: [ex, ey], gate, key, items, deadEnds: dead, par };
+  placeFolds(floor, random, loopPassages);
+  return floor;
 }

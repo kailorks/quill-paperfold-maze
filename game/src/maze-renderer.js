@@ -1,17 +1,24 @@
-// Draws the maze view: paper corridors, raised ink walls, the exit door and brass gate, pickups,
-// Quill's ink trail and chalked dead ends, the compass route, soft fog of the unmapped dark,
-// the candle's glow, and an edge marker pointing at the exit when it is off screen.
-import { EDGE, GATE, WALL, tileAt, tileIndex } from './maze-generator.js';
+// Draws the maze view: textured paper corridors with hand-drawn doodles, raised ink walls, paper
+// folds and their brass levers, the exit door and key gate, pickups, Quill's ink trail and chalked
+// dead ends, the compass route, ink smudges, soft fog over the unmapped dark, the candle's glow,
+// the exit beacon (marked even through fog) and an edge marker pointing to it when off screen.
+import { EDGE, FOLD_OPEN, FOLD_SHUT, GATE, WALL, tileAt, tileIndex } from './maze-generator.js';
 import { lightRadius } from './run-state.js';
 import { drawParticles } from './particles.js';
-import { BRASS, CHALK, COMPASS, EXIT, EXIT_GLOW, NIGHT, PAPER, PAPER_LINE, PAPER_SHADE, wallColours } from './palette.js';
+import { drawSmudges } from './ink-smudges.js';
+import { drawDoodle, drawStartStamp } from './floor-doodles.js';
+import { inkPattern, paperPattern } from './paper-texture.js';
+import { BRASS, CHALK, COMPASS, EXIT, EXIT_GLOW, NIGHT, PAPER_LINE, wallColours } from './palette.js';
 
-export const TILE = 40;
-const LIFT = 12; // how far wall tops stand above the paper
+export const TILE = 44;
+const LIFT = 13; // how far wall tops stand above the paper
+const FOLD_TOP = '#e3a447';
+const FOLD_FRONT = '#a8661f';
 
 let fogCanvas = null;
 
 const ease = (t) => 1 - (1 - t) * (1 - t);
+const solid = (t) => t === WALL || t === EDGE || t === FOLD_SHUT;
 
 /** Quill's drawn position in tiles (between steps while moving). */
 export function playerPosition(run) {
@@ -52,6 +59,7 @@ export function drawMazeView(ctx, run, view, now) {
   drawWalls(ctx, run, x0, y0, x1, y1);
   drawCompassRoute(ctx, run, now);
   drawWalkRoute(ctx, run);
+  drawSmudges(ctx, run, TILE, now);
   drawQuill(ctx, run, now);
   drawFog(ctx, run);
   drawCandle(ctx, run, now);
@@ -59,11 +67,16 @@ export function drawMazeView(ctx, run, view, now) {
   drawParticles(ctx, TILE);
   ctx.restore();
 
+  if (run.stun > 0) {
+    ctx.fillStyle = `rgba(18, 12, 46, ${Math.min(0.55, run.stun * 0.7)})`;
+    ctx.fillRect(view.x, view.y, view.w, view.h);
+  }
   drawExitPointer(ctx, run, view, cam, now);
 }
 
 function drawPaper(ctx, run, x0, y0, x1, y1, now) {
-  const { maze, deadEnds, items, exit } = run.floor;
+  const { maze, deadEnds, items, exit, start, levers } = run.floor;
+  const paper = paperPattern(ctx);
   for (let y = y0; y <= y1; y += 1) {
     for (let x = x0; x <= x1; x += 1) {
       const t = tileAt(maze, x, y);
@@ -72,20 +85,30 @@ function drawPaper(ctx, run, x0, y0, x1, y1, now) {
       if (!run.seen[at]) continue;
       const px = x * TILE;
       const py = y * TILE;
-      ctx.fillStyle = (x + y) % 2 ? PAPER : '#ecdebf';
+      ctx.fillStyle = paper;
       ctx.fillRect(px, py, TILE, TILE);
+      if ((x + y) % 2) {
+        ctx.fillStyle = 'rgba(120, 90, 40, 0.04)';
+        ctx.fillRect(px, py, TILE, TILE);
+      }
       ctx.strokeStyle = PAPER_LINE;
       ctx.lineWidth = 1;
       ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
-      // Shadow the walls cast onto the paper below them.
-      if (tileAt(maze, x, y - 1) === WALL || tileAt(maze, x, y - 1) === EDGE) {
-        ctx.fillStyle = 'rgba(40, 30, 20, 0.22)';
-        ctx.fillRect(px, py, TILE, 7);
+      if (solid(tileAt(maze, x, y - 1))) {
+        const shade = ctx.createLinearGradient(0, py, 0, py + 12);
+        shade.addColorStop(0, 'rgba(40, 28, 14, 0.32)');
+        shade.addColorStop(1, 'rgba(40, 28, 14, 0)');
+        ctx.fillStyle = shade;
+        ctx.fillRect(px, py, TILE, 12);
       }
+      if (t === FOLD_OPEN) drawFlatFold(ctx, px, py);
+      drawDoodle(ctx, x, y, px, py, TILE, run.floorIndex);
+      if (x === start[0] && y === start[1]) drawStartStamp(ctx, px, py, TILE);
       if (run.trail[at]) drawFootprints(ctx, px, py, run.trail[at]);
       if (deadEnds[at]) drawDeadEndMark(ctx, px, py, run.chalk.has(at));
       const item = items.get(at);
       if (item) drawItem(ctx, item, px, py, now);
+      if (levers.some(([lx, ly]) => lx === x && ly === y)) drawLever(ctx, px, py, run.folded, now);
       if (t === GATE) drawGate(ctx, px, py, run.hasKey, now);
       if (x === exit[0] && y === exit[1]) drawExitDoor(ctx, px, py, now);
     }
@@ -93,19 +116,19 @@ function drawPaper(ctx, run, x0, y0, x1, y1, now) {
 }
 
 function drawFootprints(ctx, px, py, count) {
-  ctx.fillStyle = count > 1 ? 'rgba(61, 80, 150, 0.30)' : 'rgba(61, 80, 150, 0.18)';
+  ctx.fillStyle = count > 1 ? 'rgba(40, 70, 170, 0.32)' : 'rgba(40, 70, 170, 0.2)';
   ctx.beginPath();
-  ctx.arc(px + TILE * 0.4, py + TILE * 0.56, 2.4, 0, Math.PI * 2);
-  ctx.arc(px + TILE * 0.6, py + TILE * 0.46, 2.4, 0, Math.PI * 2);
+  ctx.ellipse(px + TILE * 0.4, py + TILE * 0.58, 2.6, 3.4, 0, 0, Math.PI * 2);
+  ctx.ellipse(px + TILE * 0.6, py + TILE * 0.44, 2.6, 3.4, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
 /** A seen dead end is pencilled with a faint cross; one Quill walked into is chalked bold. */
 function drawDeadEndMark(ctx, px, py, walked) {
   const c = TILE / 2;
-  const r = walked ? 9 : 6;
-  ctx.strokeStyle = walked ? '#c23a2b' : 'rgba(150, 70, 50, 0.45)';
-  ctx.lineWidth = walked ? 4 : 2;
+  const r = walked ? 10 : 7;
+  ctx.strokeStyle = walked ? '#c23a2b' : 'rgba(150, 70, 50, 0.5)';
+  ctx.lineWidth = walked ? 4.5 : 2.2;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(px + c - r, py + c - r);
@@ -116,6 +139,45 @@ function drawDeadEndMark(ctx, px, py, walked) {
   ctx.lineCap = 'butt';
 }
 
+/** A fold lying flat: the crease and its outline show it can stand up again. */
+function drawFlatFold(ctx, px, py) {
+  ctx.fillStyle = 'rgba(227, 164, 71, 0.22)';
+  ctx.fillRect(px + 3, py + 3, TILE - 6, TILE - 6);
+  ctx.strokeStyle = 'rgba(168, 102, 31, 0.8)';
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(px + 4, py + 4, TILE - 8, TILE - 8);
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(px + 4, py + 4);
+  ctx.lineTo(px + TILE - 4, py + TILE - 4);
+  ctx.stroke();
+}
+
+function drawLever(ctx, px, py, folded, now) {
+  const cx = px + TILE / 2;
+  const cy = py + TILE * 0.62;
+  ctx.fillStyle = 'rgba(40, 26, 10, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + 6, 14, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#7a5520';
+  ctx.fillRect(cx - 12, cy - 2, 24, 8);
+  ctx.strokeStyle = BRASS;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  const a = folded ? 0.6 : -0.6;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.sin(a) * 16, cy - Math.cos(a) * 16);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.fillStyle = '#ff7a3d';
+  ctx.beginPath();
+  ctx.arc(cx + Math.sin(a) * 16, cy - Math.cos(a) * 16, 4.5 + Math.sin(now * 5) * 0.6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawItem(ctx, item, px, py, now) {
   const bob = Math.sin(now * 3 + px) * 2;
   const cx = px + TILE / 2;
@@ -123,50 +185,57 @@ function drawItem(ctx, item, px, py, now) {
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.35)';
   ctx.shadowBlur = 6;
+  ctx.translate(cx, cy);
+  ctx.scale(1.2, 1.2);
   if (item === 'key') {
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+    glow.addColorStop(0, 'rgba(242, 193, 78, 0.55)');
+    glow.addColorStop(1, 'rgba(242, 193, 78, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(-22, -22, 44, 44);
     ctx.strokeStyle = BRASS;
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(cx - 6, cy, 6, 0, Math.PI * 2);
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + 12, cy);
-    ctx.moveTo(cx + 8, cy);
-    ctx.lineTo(cx + 8, cy + 6);
-    ctx.moveTo(cx + 12, cy);
-    ctx.lineTo(cx + 12, cy + 5);
+    ctx.arc(-6, 0, 6, 0, Math.PI * 2);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(12, 0);
+    ctx.moveTo(8, 0);
+    ctx.lineTo(8, 6);
+    ctx.moveTo(12, 0);
+    ctx.lineTo(12, 5);
     ctx.stroke();
   } else if (item === 'ink') {
     ctx.fillStyle = '#1d3a8a';
-    ctx.fillRect(cx - 8, cy - 4, 16, 13);
+    ctx.fillRect(-8, -4, 16, 13);
     ctx.fillStyle = '#5b86ff';
-    ctx.fillRect(cx - 5, cy - 9, 10, 6);
+    ctx.fillRect(-5, -9, 10, 6);
     ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.fillRect(cx - 6, cy - 2, 3, 8);
+    ctx.fillRect(-6, -2, 3, 8);
   } else if (item === 'pick') {
     ctx.strokeStyle = '#8a5a2b';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.moveTo(cx - 8, cy + 10);
-    ctx.lineTo(cx + 6, cy - 6);
+    ctx.moveTo(-8, 10);
+    ctx.lineTo(6, -6);
     ctx.stroke();
     ctx.strokeStyle = '#c7d0dc';
     ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(cx + 6, cy - 6, 9, Math.PI * 0.7, Math.PI * 1.85);
+    ctx.arc(6, -6, 9, Math.PI * 0.7, Math.PI * 1.85);
     ctx.stroke();
   } else if (item === 'compass') {
     ctx.fillStyle = '#20384a';
     ctx.beginPath();
-    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+    ctx.arc(0, 0, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = COMPASS;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.fillStyle = COMPASS;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 8);
-    ctx.lineTo(cx + 3, cy);
-    ctx.lineTo(cx - 3, cy);
+    ctx.moveTo(0, -8);
+    ctx.lineTo(3, 0);
+    ctx.lineTo(-3, 0);
     ctx.fill();
   }
   ctx.restore();
@@ -176,7 +245,7 @@ function drawGate(ctx, px, py, unlocked, now) {
   ctx.fillStyle = 'rgba(40, 26, 10, 0.35)';
   ctx.fillRect(px, py, TILE, TILE);
   ctx.strokeStyle = BRASS;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.5;
   for (let i = 1; i <= 4; i += 1) {
     ctx.beginPath();
     ctx.moveTo(px + (TILE * i) / 5, py + 3);
@@ -187,7 +256,7 @@ function drawGate(ctx, px, py, unlocked, now) {
   ctx.fillStyle = unlocked ? '#7dff9a' : BRASS;
   ctx.globalAlpha = 0.75 + 0.25 * Math.sin(now * 4);
   ctx.beginPath();
-  ctx.arc(px + TILE / 2, py + TILE / 2, 5, 0, Math.PI * 2);
+  ctx.arc(px + TILE / 2, py + TILE / 2, 6, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
 }
@@ -195,8 +264,22 @@ function drawGate(ctx, px, py, unlocked, now) {
 function drawExitDoor(ctx, px, py, now) {
   const cx = px + TILE / 2;
   const cy = py + TILE / 2;
-  const pulse = 0.5 + 0.5 * Math.sin(now * 3);
-  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, TILE * (1.3 + pulse * 0.3));
+  // Light rays turning slowly behind the door.
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(now * 0.4);
+  ctx.fillStyle = 'rgba(255, 170, 90, 0.22)';
+  for (let i = 0; i < 8; i += 1) {
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(TILE * 1.5, -7);
+    ctx.lineTo(TILE * 1.5, 7);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, TILE * 1.4);
   glow.addColorStop(0, EXIT_GLOW);
   glow.addColorStop(1, 'rgba(255, 90, 54, 0)');
   ctx.fillStyle = glow;
@@ -204,22 +287,21 @@ function drawExitDoor(ctx, px, py, now) {
   ctx.fillStyle = EXIT;
   ctx.beginPath();
   ctx.moveTo(px + 6, py + TILE - 3);
-  ctx.lineTo(px + 6, py + 14);
-  ctx.arc(cx, py + 14, TILE / 2 - 6, Math.PI, 0);
+  ctx.lineTo(px + 6, py + 16);
+  ctx.arc(cx, py + 16, TILE / 2 - 6, Math.PI, 0);
   ctx.lineTo(px + TILE - 6, py + TILE - 3);
   ctx.closePath();
   ctx.fill();
-  ctx.fillStyle = '#ffd9a8';
+  ctx.fillStyle = '#ffe2b0';
   ctx.beginPath();
-  ctx.moveTo(px + 11, py + TILE - 3);
-  ctx.lineTo(px + 11, py + 15);
-  ctx.arc(cx, py + 15, TILE / 2 - 11, Math.PI, 0);
-  ctx.lineTo(px + TILE - 11, py + TILE - 3);
+  ctx.moveTo(px + 12, py + TILE - 3);
+  ctx.lineTo(px + 12, py + 17);
+  ctx.arc(cx, py + 17, TILE / 2 - 12, Math.PI, 0);
+  ctx.lineTo(px + TILE - 12, py + TILE - 3);
   ctx.closePath();
   ctx.fill();
-  // A wax-seal star stamped above the door.
   ctx.fillStyle = '#fff3d6';
-  drawStar(ctx, cx, py + 4, 4.5, 2);
+  drawStar(ctx, cx, py + 5, 5, 2.2);
 }
 
 export function drawStar(ctx, cx, cy, r, inner) {
@@ -236,29 +318,49 @@ export function drawStar(ctx, cx, cy, r, inner) {
 function drawWalls(ctx, run, x0, y0, x1, y1) {
   const { maze } = run.floor;
   const [top, front, edge] = wallColours(run.floorIndex);
+  const ink = inkPattern(ctx, top);
   for (let y = y0; y <= y1; y += 1) {
     for (let x = x0; x <= x1; x += 1) {
       const t = tileAt(maze, x, y);
-      if (t !== WALL && t !== EDGE) continue;
+      if (!solid(t)) continue;
       if (!run.seen[tileIndex(maze, x, y)]) continue;
       const px = x * TILE;
       const py = y * TILE;
-      const below = tileAt(maze, x, y + 1);
-      if (below !== WALL && below !== EDGE) {
-        ctx.fillStyle = front;
+      const fold = t === FOLD_SHUT;
+      if (!solid(tileAt(maze, x, y + 1))) {
+        ctx.fillStyle = fold ? FOLD_FRONT : front;
         ctx.fillRect(px, py + TILE - LIFT, TILE, LIFT);
-        ctx.fillStyle = 'rgba(255,255,255,0.05)';
-        ctx.fillRect(px, py + TILE - LIFT, TILE, 2);
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
+        ctx.lineWidth = 1;
+        for (let i = 4; i < TILE; i += 6) {
+          ctx.beginPath();
+          ctx.moveTo(px + i, py + TILE - LIFT + 2);
+          ctx.lineTo(px + i - 4, py + TILE - 1);
+          ctx.stroke();
+        }
       }
-      ctx.fillStyle = t === EDGE ? front : top;
+      ctx.fillStyle = fold ? FOLD_TOP : t === EDGE ? front : ink;
       ctx.fillRect(px, py - LIFT, TILE, TILE);
+      if (fold) {
+        ctx.fillStyle = 'rgba(255, 240, 200, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(px, py - LIFT);
+        ctx.lineTo(px + TILE, py - LIFT);
+        ctx.lineTo(px, py - LIFT + TILE);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = FOLD_FRONT;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px + TILE, py - LIFT);
+        ctx.lineTo(px, py - LIFT + TILE);
+        ctx.stroke();
+        continue;
+      }
       ctx.fillStyle = edge;
-      const up = tileAt(maze, x, y - 1);
-      if (up !== WALL && up !== EDGE) ctx.fillRect(px, py - LIFT, TILE, 3);
-      const left = tileAt(maze, x - 1, y);
-      if (left !== WALL && left !== EDGE) ctx.fillRect(px, py - LIFT, 2, TILE);
-      const right = tileAt(maze, x + 1, y);
-      if (right !== WALL && right !== EDGE) ctx.fillRect(px + TILE - 2, py - LIFT, 2, TILE);
+      if (!solid(tileAt(maze, x, y - 1))) ctx.fillRect(px, py - LIFT, TILE, 3);
+      if (!solid(tileAt(maze, x - 1, y))) ctx.fillRect(px, py - LIFT, 2, TILE);
+      if (!solid(tileAt(maze, x + 1, y))) ctx.fillRect(px + TILE - 2, py - LIFT, 2, TILE);
     }
   }
 }
@@ -270,9 +372,10 @@ function drawCompassRoute(ctx, run, now) {
   ctx.globalAlpha = fade;
   ctx.strokeStyle = COMPASS;
   ctx.shadowColor = COMPASS;
-  ctx.shadowBlur = 12;
-  ctx.lineWidth = 4;
-  ctx.setLineDash([8, 8]);
+  ctx.shadowBlur = 14;
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([10, 9]);
   ctx.lineDashOffset = -now * 30;
   ctx.beginPath();
   ctx.moveTo((run.player.x + 0.5) * TILE, (run.player.y + 0.5) * TILE);
@@ -282,7 +385,7 @@ function drawCompassRoute(ctx, run, now) {
   const last = run.compassRoute[run.compassRoute.length - 1];
   ctx.fillStyle = COMPASS;
   ctx.beginPath();
-  ctx.arc((last[0] + 0.5) * TILE, (last[1] + 0.5) * TILE, 6, 0, Math.PI * 2);
+  ctx.arc((last[0] + 0.5) * TILE, (last[1] + 0.5) * TILE, 7, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
@@ -291,27 +394,28 @@ function drawWalkRoute(ctx, run) {
   ctx.fillStyle = 'rgba(61, 139, 255, 0.55)';
   for (const [x, y] of run.walkRoute) {
     ctx.beginPath();
-    ctx.arc((x + 0.5) * TILE, (y + 0.5) * TILE, 3.5, 0, Math.PI * 2);
+    ctx.arc((x + 0.5) * TILE, (y + 0.5) * TILE, 4, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-/** Quill: a round ink-blot cartographer with a red quill feather and a candle. */
+/** Quill: a round ink-blot cartographer with a red quill feather, a satchel map and a candle. */
 function drawQuill(ctx, run, now) {
   const pos = playerPosition(run);
   const p = run.player;
   const moving = p.t < 1;
-  const hop = moving ? Math.sin(p.t * Math.PI) * 5 : Math.sin(now * 2.4) * 1.2;
+  const hop = moving ? Math.sin(p.t * Math.PI) * 6 : Math.sin(now * 2.4) * 1.4;
   const squash = 1 + p.bump * 0.18;
   const cx = (pos.x + 0.5) * TILE + p.facing[0] * p.bump * 4;
   const cy = (pos.y + 0.5) * TILE - hop + p.facing[1] * p.bump * 4;
   ctx.fillStyle = 'rgba(20, 15, 10, 0.3)';
   ctx.beginPath();
-  ctx.ellipse((pos.x + 0.5) * TILE, (pos.y + 0.5) * TILE + 12, 12, 4.5, 0, 0, Math.PI * 2);
+  ctx.ellipse((pos.x + 0.5) * TILE, (pos.y + 0.5) * TILE + 16, 15, 5.5, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.scale(squash, 1 / squash);
+  ctx.scale(1.3 * squash, 1.3 / squash);
+  if (run.stun > 0) ctx.rotate(Math.sin(now * 30) * 0.12);
   // feather
   ctx.fillStyle = '#e8483a';
   ctx.beginPath();
@@ -325,6 +429,11 @@ function drawQuill(ctx, run, now) {
   ctx.moveTo(0, -12);
   ctx.quadraticCurveTo(8, -24, 10, -33);
   ctx.stroke();
+  // satchel with a rolled map
+  ctx.fillStyle = '#c98a3c';
+  ctx.fillRect(-15, 2, 9, 8);
+  ctx.fillStyle = '#f3e6c6';
+  ctx.fillRect(-17, -1, 4, 12);
   // body
   ctx.fillStyle = '#1a2350';
   ctx.beginPath();
@@ -334,18 +443,22 @@ function drawQuill(ctx, run, now) {
   ctx.beginPath();
   ctx.arc(-3, -4, 8, 0, Math.PI * 2);
   ctx.fill();
-  // face looks where Quill faces
   const fx = p.facing[0] * 4;
   const fy = p.facing[1] * 3;
   ctx.fillStyle = '#fff6e0';
   ctx.beginPath();
-  ctx.arc(fx - 4, fy - 1, 3.6, 0, Math.PI * 2);
-  ctx.arc(fx + 4, fy - 1, 3.6, 0, Math.PI * 2);
+  ctx.arc(fx - 4, fy - 1, 3.8, 0, Math.PI * 2);
+  ctx.arc(fx + 4, fy - 1, 3.8, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#0a0d1a';
   ctx.beginPath();
-  ctx.arc(fx - 4 + p.facing[0], fy - 1 + p.facing[1], 1.8, 0, Math.PI * 2);
-  ctx.arc(fx + 4 + p.facing[0], fy - 1 + p.facing[1], 1.8, 0, Math.PI * 2);
+  ctx.arc(fx - 4 + p.facing[0], fy - 1 + p.facing[1], 1.9, 0, Math.PI * 2);
+  ctx.arc(fx + 4 + p.facing[0], fy - 1 + p.facing[1], 1.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 120, 120, 0.45)';
+  ctx.beginPath();
+  ctx.arc(fx - 8, fy + 4, 2.2, 0, Math.PI * 2);
+  ctx.arc(fx + 8, fy + 4, 2.2, 0, Math.PI * 2);
   ctx.fill();
   // candle held to the side
   ctx.fillStyle = '#f6eedd';
@@ -376,11 +489,12 @@ function drawFog(ctx, run) {
   const fctx = fogCanvas.getContext('2d');
   const img = fctx.createImageData(maze.w, maze.h);
   for (let i = 0; i < maze.tiles.length; i += 1) {
-    const a = run.lit.has(i) ? 0 : run.seen[i] ? 52 : 255;
-    img.data[i * 4] = 10;
-    img.data[i * 4 + 1] = 13;
-    img.data[i * 4 + 2] = 26;
-    img.data[i * 4 + 3] = a;
+    const lit = run.lit.has(i);
+    const remembered = run.seen[i] && !lit;
+    img.data[i * 4] = remembered ? 20 : 10;
+    img.data[i * 4 + 1] = remembered ? 28 : 13;
+    img.data[i * 4 + 2] = remembered ? 70 : 26;
+    img.data[i * 4 + 3] = lit ? 0 : remembered ? 60 : 255;
   }
   fctx.putImageData(img, 0, 0);
   ctx.imageSmoothingEnabled = true;
@@ -398,15 +512,15 @@ function drawCandle(ctx, run, now) {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const warm = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-  warm.addColorStop(0, 'rgba(255, 190, 90, 0.20)');
-  warm.addColorStop(0.6, 'rgba(255, 150, 60, 0.07)');
+  warm.addColorStop(0, 'rgba(255, 190, 90, 0.26)');
+  warm.addColorStop(0.55, 'rgba(255, 150, 60, 0.09)');
   warm.addColorStop(1, 'rgba(255, 140, 50, 0)');
   ctx.fillStyle = warm;
   ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
   ctx.restore();
-  const dim = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, r * 1.05);
+  const dim = ctx.createRadialGradient(cx, cy, r * 0.6, cx, cy, r * 1.1);
   dim.addColorStop(0, 'rgba(10, 13, 26, 0)');
-  dim.addColorStop(1, 'rgba(10, 13, 26, 0.38)');
+  dim.addColorStop(1, 'rgba(10, 13, 26, 0.28)');
   ctx.fillStyle = dim;
   ctx.fillRect(cx - r * 3, cy - r * 3, r * 6, r * 6);
 }
@@ -419,22 +533,22 @@ function drawExitBeacon(ctx, run, now) {
   const pulse = 0.5 + 0.5 * Math.sin(now * 3);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, TILE * 2.2);
-  glow.addColorStop(0, `rgba(255, 100, 60, ${0.35 + pulse * 0.15})`);
+  const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, TILE * 2.4);
+  glow.addColorStop(0, `rgba(255, 100, 60, ${0.4 + pulse * 0.15})`);
   glow.addColorStop(1, 'rgba(255, 90, 54, 0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(cx - TILE * 2.2, cy - TILE * 2.2, TILE * 4.4, TILE * 4.4);
+  ctx.fillRect(cx - TILE * 2.4, cy - TILE * 2.4, TILE * 4.8, TILE * 4.8);
   ctx.restore();
   ctx.strokeStyle = EXIT;
   ctx.lineWidth = 3;
   ctx.globalAlpha = 0.9;
   ctx.beginPath();
-  ctx.arc(cx, cy, TILE * (0.75 + pulse * 0.12), 0, Math.PI * 2);
+  ctx.arc(cx, cy, TILE * (0.78 + pulse * 0.12), 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = 1;
   if (!run.seen[tileIndex(run.floor.maze, ex, ey)]) {
     ctx.fillStyle = EXIT;
-    drawStar(ctx, cx, cy, 11, 4.5);
+    drawStar(ctx, cx, cy, 12, 5);
   }
 }
 
@@ -443,7 +557,7 @@ function drawExitPointer(ctx, run, view, cam, now) {
   const [ex, ey] = run.floor.exit;
   const tx = view.x + (ex + 0.5) * TILE - cam.x;
   const ty = view.y + (ey + 0.5) * TILE - cam.y;
-  const m = 30;
+  const m = 34;
   if (tx > view.x + m && tx < view.x + view.w - m && ty > view.y + m && ty < view.y + view.h - m) return;
   const cx = view.x + view.w / 2;
   const cy = view.y + view.h / 2;
@@ -456,9 +570,9 @@ function drawExitPointer(ctx, run, view, cam, now) {
   const pulse = 1 + Math.sin(now * 4) * 0.08;
   ctx.save();
   ctx.translate(px, py);
-  ctx.fillStyle = 'rgba(10, 13, 26, 0.7)';
+  ctx.fillStyle = 'rgba(10, 13, 26, 0.75)';
   ctx.beginPath();
-  ctx.arc(0, 0, 21 * pulse, 0, Math.PI * 2);
+  ctx.arc(0, 0, 22 * pulse, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = EXIT;
   ctx.lineWidth = 2.5;
@@ -466,17 +580,15 @@ function drawExitPointer(ctx, run, view, cam, now) {
   ctx.rotate(a);
   ctx.fillStyle = EXIT;
   ctx.beginPath();
-  ctx.moveTo(32, 0);
-  ctx.lineTo(23, -8);
-  ctx.lineTo(23, 8);
+  ctx.moveTo(33, 0);
+  ctx.lineTo(24, -8);
+  ctx.lineTo(24, 8);
   ctx.closePath();
   ctx.fill();
   ctx.rotate(-a);
   ctx.fillStyle = CHALK;
   ctx.font = 'bold 11px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('EXIT', -2, 4);
+  ctx.fillText('EXIT', 0, 4);
   ctx.restore();
 }
-
-export { PAPER_SHADE };

@@ -1,14 +1,18 @@
 // Screenshot scenes (?shot=...&seed=N): real runs of the game's own rules, played by a small
 // autopilot that explores the way a player would, then frozen at a telling moment.
-import { tileAt, tileIndex, WALL, EDGE } from './maze-generator.js';
+import { tileAt, tileIndex, WALL, EDGE, GATE } from './maze-generator.js';
 import { routeTo, searchFrom } from './pathfinding.js';
 import { canEnter, createRun, mappedShare, startFloor, tryMove, useCompass, breakWall, relight } from './run-state.js';
 import { clearParticles, floatWord, burst } from './particles.js';
+import { buildFloor } from './floor-plans.js';
+import { litTiles } from './line-of-sight.js';
 
-const STEP_TIME = 0.36;
+
+const STEP_TIME = 0.26;
 
 function step(run, dx, dy) {
   run.player.t = 1;
+  run.stun = 0;
   if (run.state !== 'play') return false;
   run.time += STEP_TIME;
   run.runTime += STEP_TIME;
@@ -44,9 +48,35 @@ function explore(run, share) {
 
 function walkTo(run, tx, ty, stopShort = 0) {
   const { maze } = run.floor;
-  const search = searchFrom(maze, run.player.x, run.player.y, (x, y) => tileAt(maze, x, y) !== WALL && tileAt(maze, x, y) !== EDGE && (canEnter(run, x, y) || run.hasKey));
+  const search = searchFrom(maze, run.player.x, run.player.y, (x, y) => canEnter(run, x, y) || (tileAt(maze, x, y) === GATE && run.hasKey));
   const route = routeTo(maze, search, tx, ty);
   for (const [x, y] of route.slice(0, Math.max(0, route.length - stopShort))) step(run, x - run.player.x, y - run.player.y);
+}
+
+/** Moves a smudge onto a lit corridor tile about `dist` steps from Quill, facing toward Quill. */
+function placeSmudgeNear(run, smudge, dist) {
+  const { maze } = run.floor;
+  const search = searchFrom(maze, run.player.x, run.player.y, (x, y) => tileAt(maze, x, y) === 0);
+  let pick = -1;
+  for (const at of run.lit) {
+    if (search.dist[at] < 2) continue;
+    if (pick < 0 || Math.abs(search.dist[at] - dist) < Math.abs(search.dist[pick] - dist)) pick = at;
+  }
+  if (pick < 0) return;
+  const x = pick % maze.w;
+  const y = (pick - x) / maze.w;
+  const route = routeTo(maze, search, x, y);
+  const prev = route.length > 1 ? route[route.length - 2] : [run.player.x, run.player.y];
+  Object.assign(smudge, { x, y, fromX: x + (x - prev[0]) * 0.4, fromY: y + (y - prev[1]) * 0.4, t: 0.6, gone: 0, dir: [prev[0] - x, prev[1] - y] });
+}
+
+/** Plays a floor from its start through the key and gate to the exit, for the run's ledger. */
+function clearWholeFloor(run, index, explored) {
+  startFloor(run, index);
+  run.smudges = [];
+  explore(run, explored);
+  if (run.floor.key) walkTo(run, run.floor.key[0], run.floor.key[1]);
+  walkTo(run, run.floor.exit[0], run.floor.exit[1]);
 }
 
 /** Builds the run for a named scene; returns it with what the frame should show. */
@@ -58,54 +88,57 @@ export function buildShot(name, seed) {
     return run;
   }
   if (name === 'play') {
-    startFloor(run, 4);
-    explore(run, 0.3);
+    startFloor(run, 5);
+    const smudges = run.smudges;
+    run.smudges = [];
+    explore(run, 0.14);
     if (run.floor.key) walkTo(run, run.floor.key[0], run.floor.key[1]);
-    walkTo(run, run.floor.exit[0], run.floor.exit[1], 6);
-    run.oil = 74;
+    walkTo(run, run.floor.exit[0], run.floor.exit[1], 5);
+    run.oil = 88;
     relight(run);
     useCompass(run);
     run.compassTime = 6;
-  } else if (name === 'deadend') {
-    startFloor(run, 6);
-    explore(run, 0.3);
-    run.oil = 34;
-    relight(run);
-    const { maze } = run.floor;
-    // Walk into the nearest unchalked dead end so the chalk and the thud show.
-    const search = searchFrom(maze, run.player.x, run.player.y, (x, y) => canEnter(run, x, y));
-    let target = -1;
-    for (let i = 0; i < maze.tiles.length; i += 1) {
-      if (run.floor.deadEnds[i] && !run.chalk.has(i) && search.dist[i] > 2 && !run.floor.items.has(i) && (target < 0 || search.dist[i] < search.dist[target])) target = i;
-    }
-    if (target >= 0) {
-      const tx = target % maze.w;
-      walkTo(run, tx, (target - tx) / maze.w);
-    }
-    clearParticles();
-    floatWord(run.player.x, run.player.y - 1.1, 'Dead end! Candle gutters', '#ff9b7a');
-    run.shake = 0;
-    // Break through with the pickaxe if a wall allows it.
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      if (breakWall(run, dx, dy)) {
-        burst(run.player.x + dx, run.player.y + dy, '#d8c9a8', 26, 3.5);
-        floatWord(run.player.x + dx, run.player.y + dy + 1.6, 'Pickaxe: new route', '#f2c14e');
-        break;
+    run.smudges = smudges;
+    if (smudges[0]) placeSmudgeNear(run, smudges[0], 3);
+    for (const s of smudges.slice(1)) s.gone = 1;
+  } else if (name === 'refold') {
+    // Of the deeper floors' levers, frame the one whose room the candle lights widest, with folds near.
+    let best = null;
+    for (const index of [6, 5, 4]) {
+      const probe = buildFloor(index, seed);
+      for (const [lx, ly] of probe.levers) {
+        const folds = probe.folds.filter(([fx, fy]) => Math.abs(fx - lx) <= 9 && Math.abs(fy - ly) <= 7).length;
+        const score = litTiles(probe.maze, lx, ly, probe.plan.light).size + folds * 6;
+        if (!best || score > best.score) best = { index, lx, ly, score };
       }
     }
-    run.shake = 0;
+    startFloor(run, best.index);
+    const smudges = run.smudges;
+    run.smudges = [];
+    explore(run, 0.5);
+    walkTo(run, best.lx, best.ly, 1);
+    run.oil = 100;
+    walkTo(run, best.lx, best.ly);
+    if (!run.folded) walkTo(run, best.lx, best.ly);
+    run.player.facing = [0, 1];
+    run.smudges = smudges;
+    if (smudges[0]) placeSmudgeNear(run, smudges[0], 4);
+    for (const sm of smudges.slice(1)) sm.gone = 1;
+    clearParticles();
+    burst(run.player.x, run.player.y, '#e3a447', 30, 3);
+    floatWord(run.player.x, run.player.y - 0.6, 'Lever: the maze refolds!', '#ffd08a');
   } else if (name === 'cleared') {
-    startFloor(run, 2);
-    explore(run, 0.35);
-    if (run.floor.key) walkTo(run, run.floor.key[0], run.floor.key[1]);
-    walkTo(run, run.floor.exit[0], run.floor.exit[1]);
+    for (let i = 0; i < 4; i += 1) clearWholeFloor(run, i, 0);
     run.clearedAt = 3;
   } else if (name === 'atlas') {
     startFloor(run, 7);
-    explore(run, 0.68);
+    run.smudges = [];
+    explore(run, 0.7);
     run.atlas = true;
   }
-  if (name !== 'deadend') clearParticles();
+  if (name !== 'refold') clearParticles();
+  run.stun = 0;
+  run.shake = 0;
   run.events.length = 0;
   return run;
 }

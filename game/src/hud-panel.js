@@ -5,6 +5,43 @@ import { drawMinimap, roundRect } from './minimap.js';
 import { lightRadius, mappedShare } from './run-state.js';
 import { BRASS, COMPASS, EXIT, TEXT, TEXT_DIM } from './palette.js';
 
+/** Floor rules at a glance over the maze: why this floor is harder than the last. */
+export function drawFloorBanner(ctx, run, view) {
+  const floor = run.floor;
+  const chips = [`${floor.plan.cols}×${floor.plan.rows} rooms`, `candle ${floor.plan.light} tiles`];
+  if (floor.gate) chips.push('key & gate');
+  if (run.smudges.length) chips.push(`${run.smudges.length} ink smudge${run.smudges.length > 1 ? 's' : ''}`);
+  if (floor.levers.length) chips.push(`${floor.levers.length} fold lever${floor.levers.length > 1 ? 's' : ''}`);
+  const x0 = view.x + 16;
+  const y0 = view.y + 14;
+  ctx.font = 'bold 15px Georgia, serif';
+  const title = `Floor ${floor.index + 1} · ${floor.plan.name}`;
+  let w = ctx.measureText(title).width + 24;
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  const chipW = chips.map((c) => ctx.measureText(c).width + 16);
+  w = Math.max(w, chipW.reduce((a, b) => a + b + 6, 0) + 18);
+  ctx.fillStyle = 'rgba(10, 13, 26, 0.78)';
+  roundRect(ctx, x0, y0, w, 58, 10);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 90, 54, 0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = TEXT;
+  ctx.font = 'bold 15px Georgia, serif';
+  ctx.fillText(title, x0 + 12, y0 + 22);
+  let cx = x0 + 12;
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  chips.forEach((c, i) => {
+    ctx.fillStyle = 'rgba(244, 234, 210, 0.12)';
+    roundRect(ctx, cx, y0 + 31, chipW[i], 19, 9);
+    ctx.fill();
+    ctx.fillStyle = c.includes('smudge') ? '#c9b8ff' : c.includes('lever') ? '#ffd08a' : c.includes('key') ? BRASS : TEXT;
+    ctx.fillText(c, cx + 8, y0 + 44);
+    cx += chipW[i] + 6;
+  });
+}
+
 export function formatTime(seconds) {
   const m = Math.floor(seconds / 60);
   const s = seconds - m * 60;
@@ -55,8 +92,25 @@ export function drawPanel(ctx, run, rect, now) {
     ctx.fillRect(x + pad + i * (pipW + 5), y, pipW, 5);
   }
 
+  // The floor's goal, ticked off as it is met.
+  y += 26;
+  const steps = floor.gate ? [['Find the key', run.hasKey], ['Open the gate', run.hasKey && run.gateOpened], ['Reach the red door', run.state !== 'play']] : [['Map the way', mappedShare(run) > 0.3], ['Reach the red door', run.state !== 'play']];
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  let gx = x + pad;
+  steps.forEach(([label, done], i) => {
+    const text = `${done ? '✓' : '○'} ${label}`;
+    ctx.fillStyle = done ? '#7dff9a' : i === steps.findIndex((s) => !s[1]) ? '#ffd08a' : TEXT_DIM;
+    ctx.fillText(text, gx, y);
+    gx += ctx.measureText(text).width + 6;
+    if (i < steps.length - 1) {
+      ctx.fillStyle = TEXT_DIM;
+      ctx.fillText('›', gx, y);
+      gx += 12;
+    }
+  });
+
   // Clock.
-  y += 50;
+  y += 46;
   ctx.fillStyle = TEXT;
   ctx.font = 'bold 44px ui-monospace, Consolas, monospace';
   ctx.fillText(formatTime(run.time), x + pad, y);
@@ -73,7 +127,7 @@ export function drawPanel(ctx, run, rect, now) {
   y += 16;
   const stats = [
     ['MOVES', `${run.moves}`, `par ${floor.par}`, run.moves > floor.par * 1.35 ? '#ff9b7a' : TEXT],
-    ['WRONG TURNS', `${run.wrong}`, 'dead ends', run.wrong > 0 ? '#ff9b7a' : TEXT],
+    ['WRONG TURNS', `${run.wrong}`, `${run.smudged} smudge hit${run.smudged === 1 ? '' : 's'}`, run.wrong + run.smudged > 0 ? '#ff9b7a' : TEXT],
     ['MAPPED', `${Math.round(mappedShare(run) * 100)}%`, 'of floor', TEXT],
   ];
   const colW = inner / 3;
@@ -145,7 +199,7 @@ export function drawPanel(ctx, run, rect, now) {
   });
 
   // The map takes the rest.
-  y += 70;
+  y += 66;
   const footer = 46;
   const mapRect = { x: x + pad, y, w: inner, h: rect.y + rect.h - y - footer };
   drawMinimap(ctx, run, mapRect, now);

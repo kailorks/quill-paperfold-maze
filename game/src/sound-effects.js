@@ -77,6 +77,14 @@ export function playEvent(event) {
     case 'compass':
       [0, 0.07, 0.14].forEach((d, i) => tone(600 + i * 200, 0.25, 'sine', 0.08, d));
       break;
+    case 'smudged':
+      tone(180, 0.5, 'sawtooth', 0.09, 0, -120);
+      noise(0.4, 0.18, 500);
+      break;
+    case 'fold':
+      noise(0.25, 0.14, 3000);
+      [330, 440, 660].forEach((f, i) => tone(f, 0.2, 'triangle', 0.08, i * 0.06));
+      break;
     case 'arm':
       tone(400, 0.06, 'square', 0.04);
       break;

@@ -4,7 +4,7 @@ import { carveMaze, tileAt, WALL } from './maze-generator.js';
 import { createRandom } from './seeded-random.js';
 import { createRun, startFloor, swingPick, tryMove, updateRun, useCompass, planWalk, breakWall } from './run-state.js';
 import { cameraFor, drawMazeView, TILE } from './maze-renderer.js';
-import { drawPanel } from './hud-panel.js';
+import { drawFloorBanner, drawPanel } from './hud-panel.js';
 import { drawAtlas, drawClearedCard, drawTitle } from './screens.js';
 import { listenForInput } from './input.js';
 import { playEvent, wakeAudio } from './sound-effects.js';
@@ -66,6 +66,14 @@ function handleEvents() {
     } else if (e.type === 'exit') {
       burst(e.x ?? run.player.x, e.y ?? run.player.y, '#ff5a36', 40, 4.5);
       say(`Floor cleared with ${e.stars} stars.`);
+    } else if (e.type === 'smudged') {
+      burst(run.player.x, run.player.y, '#2a1d66', 34, 4);
+      floatWord(run.player.x, run.player.y, 'Smudged! Map smeared', '#c9b8ff');
+      say('An ink smudge hit you: the candle gutters and your map is smeared.');
+    } else if (e.type === 'fold') {
+      burst(run.player.x, run.player.y, '#e3a447', 24, 3);
+      floatWord(run.player.x, run.player.y, 'The maze refolds!', '#ffd08a');
+      say('Lever pulled: the paper folds swap, opening new routes and closing others.');
     } else if (e.type === 'floor') {
       say(`Floor ${e.index + 1}: ${run.floor.plan.name}`);
     }
@@ -158,6 +166,7 @@ function draw(now) {
     return;
   }
   drawMazeView(ctx, run, view, now);
+  drawFloorBanner(ctx, run, view);
   buttons = drawPanel(ctx, run, panel, now);
   if (atlas) drawAtlas(ctx, run, width, height, now);
   if (run.state === 'cleared' || run.state === 'complete') drawClearedCard(ctx, run, width, height, now);

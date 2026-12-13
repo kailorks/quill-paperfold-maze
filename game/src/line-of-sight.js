@@ -1,8 +1,8 @@
 // What Quill's candle reaches: every tile within the light's radius that a straight line from
 // Quill can reach without passing through a wall first.
-import { EDGE, WALL, tileAt, tileIndex } from './maze-generator.js';
+import { blocksLight, tileAt, tileIndex } from './maze-generator.js';
 
-const opaque = (t) => t === WALL || t === EDGE;
+const opaque = blocksLight;
 
 /** Tile indices lit from (px, py) with the given radius in tiles. */
 export function litTiles(maze, px, py, radius) {

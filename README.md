@@ -20,9 +20,16 @@ the gate and beat the clock and par.
 - **A run that is timed and counted**: floor clock and run clock, moves against par, wrong turns (dead ends
   walked into: each one gutters the candle), share of the floor mapped, stars per floor, and best times kept in the browser.
 - **Tools that change the route**: the pickaxe (`E`, or click a wall beside Quill) breaks an inner wall; the
-  compass (`Q`) inks the true route ahead for a few seconds; inkwells refill the candle.
-- **Harder for a reason**: floors grow from 7x5 to 20x12 rooms, gain loops, lock the exit behind a gate whose
-  key hides in a deep dead end, and give a smaller candle that burns faster.
+  compass (`Q`) inks the true route ahead for a few seconds; inkwells refill the candle; and **fold levers**
+  refold the paper itself: standing folds lie flat into shortcuts and flat folds stand up to close old loops
+  (only loop passages ever close, so a floor stays solvable either way).
+- **A wrong turn costs something**: walking into a dead end gutters the candle; **ink smudges** drift
+  through deeper floors, lean toward Quill's light, and a touch stuns Quill, burns oil and smears the map
+  around the hit blank again. Stars ask for par pace, few wrong turns and no smudge hits.
+- **Harder for a reason**: floors grow from 7x5 to 20x12 rooms (loops are trimmed so the exit is never
+  closer than the floor's size promises), lock the exit behind a gate whose key hides in a deep dead end, add
+  fold levers from floor 4 and more smudges each floor, and give a smaller candle that burns faster. A banner
+  over the maze lists each floor's rules.
 
 ## Controls
 
@@ -40,7 +47,8 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 No library, image or sound file: the maze, Quill, the map and every sound (Web Audio) are made at run time.
 Source in `game/src/`, one job per file: `maze-generator.js`, `floor-plans.js`, `pathfinding.js`,
-`line-of-sight.js`, `run-state.js`, `maze-renderer.js`, `minimap.js`, `hud-panel.js`, `screens.js`,
-`sound-effects.js`, `particles.js`, `input.js`, `scene-shots.js`, `main.js`.
+`line-of-sight.js`, `run-state.js`, `fold-levers.js`, `ink-smudges.js`, `maze-renderer.js`, `paper-texture.js`,
+`floor-doodles.js`, `minimap.js`, `hud-panel.js`, `screens.js`, `sound-effects.js`, `particles.js`,
+`input.js`, `scene-shots.js`, `main.js`.
 
 MIT licensed.

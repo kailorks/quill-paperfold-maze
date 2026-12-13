@@ -1,7 +1,8 @@
 // Quill's map: a parchment chart that inks itself in as the candle reveals corridors. The exit is
 // stamped on it from the start (the door is known, the way to it is not); seen pickups, chalked
 // dead ends, the gate and the trail Quill walked all show on it.
-import { EDGE, GATE, WALL, tileAt, tileIndex } from './maze-generator.js';
+import { EDGE, FOLD_OPEN, FOLD_SHUT, GATE, WALL, tileAt, tileIndex } from './maze-generator.js';
+import { smudgePosition } from './ink-smudges.js';
 import { playerPosition, drawStar } from './maze-renderer.js';
 import { BRASS, COMPASS, EXIT } from './palette.js';
 
@@ -45,13 +46,17 @@ export function drawMinimap(ctx, run, rect, now) {
       const py = oy + y * cell;
       if (t === WALL || t === EDGE) {
         ctx.fillStyle = '#24305e';
+      } else if (t === FOLD_SHUT) {
+        ctx.fillStyle = '#c47f2a';
+      } else if (t === FOLD_OPEN) {
+        ctx.fillStyle = '#f1cf95';
       } else if (run.trail[at]) {
         ctx.fillStyle = '#fbf3df';
       } else {
         ctx.fillStyle = '#f3e7c8';
       }
       ctx.fillRect(px, py, cell + 0.4, cell + 0.4);
-      if (run.trail[at] && t !== WALL) {
+      if (run.trail[at] && t !== WALL && t !== FOLD_SHUT) {
         ctx.fillStyle = 'rgba(61, 100, 210, 0.55)';
         ctx.fillRect(px + cell * 0.3, py + cell * 0.3, cell * 0.4, cell * 0.4);
       }
@@ -86,6 +91,21 @@ export function drawMinimap(ctx, run, rect, now) {
     ctx.moveTo(ox + (run.player.x + 0.5) * cell, oy + (run.player.y + 0.5) * cell);
     for (const [x, y] of run.compassRoute) ctx.lineTo(ox + (x + 0.5) * cell, oy + (y + 0.5) * cell);
     ctx.stroke();
+  }
+
+  // Levers (once seen) and any smudge the candle shows right now.
+  for (const [lx, ly] of run.floor.levers) {
+    if (!run.seen[tileIndex(maze, lx, ly)]) continue;
+    ctx.fillStyle = '#ff7a3d';
+    ctx.fillRect(ox + (lx + 0.15) * cell, oy + (ly + 0.15) * cell, cell * 0.7, cell * 0.7);
+  }
+  for (const s of run.smudges ?? []) {
+    if (s.gone > 0 || !run.lit.has(tileIndex(maze, s.x, s.y))) continue;
+    const pos = smudgePosition(s);
+    ctx.fillStyle = '#120c2e';
+    ctx.beginPath();
+    ctx.arc(ox + (pos.x + 0.5) * cell, oy + (pos.y + 0.5) * cell, Math.max(3, cell * 0.7), 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // The exit's wax stamp, always on the map.

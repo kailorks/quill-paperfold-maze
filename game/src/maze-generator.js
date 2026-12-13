@@ -7,6 +7,18 @@ export const FLOOR = 0;
 export const WALL = 1;
 export const EDGE = 2; // the outer wall: the pickaxe cannot break it
 export const GATE = 3; // a locked gate before the exit: opens with the brass key
+export const FOLD_SHUT = 4; // a paper fold standing up: blocks like a wall until a lever refolds it
+export const FOLD_OPEN = 5; // a paper fold lying flat: walkable until a lever refolds it
+
+/** Tiles Quill (and the light) can pass through when unlocked: paper, an open fold, the gate. */
+export function isPassage(t) {
+  return t === FLOOR || t === FOLD_OPEN || t === GATE;
+}
+
+/** Tiles that stop the candle's light. */
+export function blocksLight(t) {
+  return t === WALL || t === EDGE || t === FOLD_SHUT;
+}
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -58,7 +70,7 @@ export function carveMaze(cols, rows, random) {
   return maze;
 }
 
-/** Opens a share of the inner walls that sit between two rooms, never next to a protected tile. */
+/** Opens a share of the inner walls that sit between two rooms, never next to a protected tile; returns the opened tiles. */
 export function braidLoops(maze, random, share, protectedTiles) {
   const candidates = [];
   for (let y = 1; y < maze.h - 1; y += 1) {
@@ -73,18 +85,20 @@ export function braidLoops(maze, random, share, protectedTiles) {
   }
   shuffle(random, candidates);
   const count = Math.floor(candidates.length * share);
+  const opened = [];
   for (let i = 0; i < count; i += 1) {
     const [x, y] = candidates[i];
     maze.tiles[tileIndex(maze, x, y)] = FLOOR;
+    opened.push([x, y]);
   }
+  return opened;
 }
 
 /** Number of open neighbours of a floor tile (a dead end has exactly one). */
 export function openNeighbours(maze, x, y) {
   let open = 0;
   for (const [dx, dy] of STEPS) {
-    const t = tileAt(maze, x + dx, y + dy);
-    if (t === FLOOR || t === GATE) open += 1;
+    if (isPassage(tileAt(maze, x + dx, y + dy))) open += 1;
   }
   return open;
 }

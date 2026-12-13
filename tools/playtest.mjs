@@ -69,7 +69,7 @@ function check(ok, what) {
 const ROUTE = `(() => {
   const run = window.quillRun(); const m = run.floor.maze;
   const target = !run.hasKey && run.floor.key ? run.floor.key : run.floor.exit;
-  const open = (x, y) => { const t = m.tiles[y * m.w + x]; return t === 0 || (t === 3 && run.hasKey); };
+  const open = (x, y) => { const t = m.tiles[y * m.w + x]; return t === 0 || t === 5 || (t === 3 && run.hasKey); };
   const prev = new Map(); const start = run.player.y * m.w + run.player.x; prev.set(start, -1); const q = [start];
   while (q.length) { const at = q.shift(); const x = at % m.w, y = (at - x) / m.w;
     for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const n = (y + dy) * m.w + x + dx; if (!prev.has(n) && open(x + dx, y + dy)) { prev.set(n, at); q.push(n); } } }
@@ -96,11 +96,12 @@ try {
       await pause(100);
       check((await evaluate('window.quillRun().compassTime')) > 0, 'Q lights the compass route');
     }
-    for (let leg = 0; leg < 3 && (await evaluate('window.quillRun().state')) === 'play'; leg += 1) {
+    for (let leg = 0; leg < 8 && (await evaluate('window.quillRun().state')) === 'play'; leg += 1) {
       const steps = await evaluate(ROUTE);
       for (const code of steps) {
         await press(code);
         await pause(125);
+        if ((await evaluate('window.quillRun().stun')) > 0) { await pause(1000); break; }
         if ((await evaluate('window.quillRun().state')) !== 'play') break;
       }
       await pause(150);
@@ -113,6 +114,19 @@ try {
     check((await evaluate('window.quillRun().floorIndex')) === floor + 1, `Enter goes on to floor ${floor + 2}`);
   }
 
+  // Fold lever: walk onto floor 5's lever and check the folds swap.
+  const lever = await evaluate(`(() => { const r = window.quillRun(); r.smudges.forEach((s) => { s.gone = 999; }); return r.floor.levers[0]; })()`);
+  if (lever) {
+    const foldBefore = await evaluate('window.quillRun().folded');
+    const route = await evaluate(ROUTE.replace("const target = !run.hasKey && run.floor.key ? run.floor.key : run.floor.exit;", `const target = [${lever[0]}, ${lever[1]}];`));
+    for (const code of route) {
+      await press(code);
+      await pause(125);
+    }
+    await pause(200);
+    const r = await evaluate('(() => { const r = window.quillRun(); return { folded: r.folded, x: r.player.x, y: r.player.y }; })()');
+    check(r.x === lever[0] && r.y === lever[1] && r.folded !== foldBefore, `stepping on the fold lever refolds the maze (${route.length} steps)`);
+  }
   // Pickaxe: face a breakable wall and press E.
   const picksBefore = await evaluate('window.quillRun().picks');
   const dir = await evaluate(`(() => { const r = window.quillRun(); const m = r.floor.maze; const p = r.player;
@@ -125,22 +139,39 @@ try {
     check((await evaluate('window.quillRun().picks')) === picksBefore - 1, `E then ${dir} breaks a wall (pickaxe ${picksBefore} -> ${picksBefore - 1})`);
   }
   // Click-to-walk: click a seen floor tile a few steps away.
-  const target = await evaluate(`(() => { const r = window.quillRun(); const m = r.floor.maze;
-    for (let i = 0; i < m.tiles.length; i++) { const x = i % m.w, y = (i - x) / m.w; if (m.tiles[i] === 0 && r.seen[i] && Math.abs(x - r.player.x) + Math.abs(y - r.player.y) >= 3) return [x, y]; } return null; })()`);
+  // A mapped tile 3-6 steps away over mapped corridor (a breadth-first search in the page).
+  const target = await evaluate(`(() => { const r = window.quillRun(); const m = r.floor.maze; const start = r.player.y * m.w + r.player.x;
+    const dist = new Map([[start, 0]]); const q = [start];
+    while (q.length) { const at = q.shift(); const x = at % m.w, y = (at - x) / m.w; const d = dist.get(at);
+      if (d >= 3 && m.tiles[at] === 0) return [x, y];
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) { const n = (y + dy) * m.w + x + dx; const t = m.tiles[n];
+        if (!dist.has(n) && r.seen[n] && (t === 0 || t === 5)) { dist.set(n, d + 1); q.push(n); } } }
+    return null; })()`);
   if (target) {
     const px = await evaluate(`(() => { const r = window.quillRun(); return null; })()`);
     void px;
     const movesBefore = await evaluate('window.quillRun().moves');
     const screen = await evaluate(`(() => { const r = window.quillRun(); const w = innerWidth, h = innerHeight; const panelW = Math.round(Math.min(420, Math.max(340, w * 0.3))); return [w - panelW, h]; })()`);
     // Reproduce the camera: centre on Quill, clamped to the maze.
-    const pos = await evaluate(`(() => { const r = window.quillRun(); const T = 40; const vw = ${screen[0]}, vh = ${screen[1]}; const m = r.floor.maze;
+    const pos = await evaluate(`(() => { const r = window.quillRun(); const T = 44; const vw = ${screen[0]}, vh = ${screen[1]}; const m = r.floor.maze;
       const fit = (span, size, c) => span <= size ? (span - size) / 2 : Math.min(span - size, Math.max(0, c - size / 2));
-      const cx = fit(m.w * T, vw, (r.player.x + 0.5) * T); const cy = fit(m.h * T + 12, vh, (r.player.y + 0.5) * T) - 12;
+      const cx = fit(m.w * T, vw, (r.player.x + 0.5) * T); const cy = fit(m.h * T + 13, vh, (r.player.y + 0.5) * T) - 13;
       return [(${target[0]} + 0.5) * T - cx, (${target[1]} + 0.5) * T - cy]; })()`);
     await click(pos[0], pos[1]);
     await pause(1500);
     const after = await evaluate('(() => { const r = window.quillRun(); return [r.player.x, r.player.y, r.moves]; })()');
     check(after[0] === target[0] && after[1] === target[1] && after[2] > movesBefore, `clicking a mapped tile walks Quill there (${after[2] - movesBefore} steps)`);
+  }
+  // Ink smudge: put one in Quill's way and walk into it.
+  const hit = await evaluate(`(() => { const r = window.quillRun(); const m = r.floor.maze; const p = r.player;
+    for (const [dx, dy, code] of [[1,0,'ArrowRight'],[-1,0,'ArrowLeft'],[0,1,'ArrowDown'],[0,-1,'ArrowUp']]) {
+      const t = m.tiles[(p.y + dy) * m.w + p.x + dx]; if (t === 0 && r.smudges[0]) { Object.assign(r.smudges[0], { x: p.x + dx, y: p.y + dy, fromX: p.x + dx, fromY: p.y + dy, t: 1, gone: 0, wait: 9 }); return { code, oil: r.oil }; } } return null; })()`);
+  if (hit) {
+    await press(hit.code);
+    await pause(150);
+    const r = await evaluate('(() => { const r = window.quillRun(); return { smudged: r.smudged, oil: r.oil, stun: r.stun }; })()');
+    check(r.smudged === 1 && r.oil < hit.oil && r.stun > 0, `walking into an ink smudge costs oil (${Math.round(hit.oil)} -> ${Math.round(r.oil)}) and stuns Quill`);
+    await pause(1100);
   }
   await press('KeyM');
   await pause(100);
