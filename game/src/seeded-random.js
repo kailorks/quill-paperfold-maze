@@ -1,27 +1,25 @@
-// Seeded random numbers, so every floor of a run (and every screenshot scene) is reproducible.
+// Deterministic Mulberry32 pseudo-random generator for reproducible mazes and runs.
 
-/** A mulberry32 generator: returns a function giving floats in [0, 1). */
-export function createRandom(seed) {
-  let a = seed >>> 0;
-  return function random() {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+export function createSeededRandom(seed) {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** A whole number in [0, n). */
-export function pickIndex(random, n) {
-  return Math.floor(random() * n);
+export function pickIndex(rng, length) {
+  return Math.floor(rng() * length);
 }
 
-/** Shuffles an array in place and returns it. */
-export function shuffle(random, list) {
-  for (let i = list.length - 1; i > 0; i -= 1) {
-    const j = pickIndex(random, i + 1);
-    [list[i], list[j]] = [list[j], list[i]];
+export function shuffleInPlace(rng, items) {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = items[i];
+    items[i] = items[j];
+    items[j] = tmp;
   }
-  return list;
+  return items;
 }

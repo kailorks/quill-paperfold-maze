@@ -1,80 +1,80 @@
-// Quill & the Paperfold Maze: the hand-in for make.fun's best maze game bounty (Node 22, standard library only).
-//
-// The game is game/: index.html and ES modules under game/src/, no library, no image or sound file and no
-// network request (the maze, Quill, the map and every sound are made at run time). This program checks that
-// screenshots/ (rendered from the game's own ?shot= scenes by tools/shoot.mjs) meets the scorer's gate, copies
-// game/ and screenshots/ to the output folder, and writes dossier.json with the kit's library.
-//
-//   node serve.ts                                        play at http://localhost:8080
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts  hand it in locally (out/ stands in for /output)
-
+// Quill & the Paperfold Maze hand-in program (Node 22, standard library only).
+// Validates screenshots/ against the bounty gate, copies game/ and screenshots/ to /output
+// (or MAKEFUN_OUTPUT_DIR locally), and writes deterministic dossier.json via vendor/makefun-game.ts.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
-const repoDir = fileURLToPath(new URL('.', import.meta.url));
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoRoot = fileURLToPath(new URL('.', import.meta.url));
+const destDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-/** The scorer's caps (its gate): 3-4 screenshots of at most 256 KiB each, game/ within its limits. */
-const caps: DossierCaps = {
+const GATE_CAPS: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
-const SHOT_RULES = { min: 3, longSide: 1280, shortSide: 480 };
+const SHOT_BOUNDS = { minCount: 3, maxLong: 1280, minShort: 480 };
 
-/** Width and height of a PNG (its IHDR) or a JPEG (its first start-of-frame marker), or null. */
-function pictureSize(bytes: Buffer): { width: number; height: number } | null {
-  if (bytes.length > 24 && bytes.readUInt32BE(0) === 0x89504e47) return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-  let at = 2;
-  while (at + 9 < bytes.length && bytes[at] === 0xff) {
-    const marker = bytes[at + 1]!;
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
-    at += 2 + bytes.readUInt16BE(at + 2);
+function readImageDimensions(buf: Buffer): { width: number; height: number } | null {
+  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 < buf.length && buf[offset] === 0xff) {
+    const marker = buf[offset + 1]!;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { width: buf.readUInt16BE(offset + 7), height: buf.readUInt16BE(offset + 5) };
+    }
+    offset += 2 + buf.readUInt16BE(offset + 2);
   }
   return null;
 }
 
-/** Every way screenshots/ would fail the gate, in plain words. */
-function screenshotProblems(dir: string): string[] {
-  if (!existsSync(dir)) return ['screenshots/ is missing: render it with `node tools/shoot.mjs`'];
-  const names = readdirSync(dir).filter((n) => !n.startsWith('.')).sort();
-  const problems: string[] = [];
-  if (names.length < SHOT_RULES.min || names.length > caps.screenshots!.max!) problems.push(`screenshots/ holds ${names.length} images; it needs ${SHOT_RULES.min} to ${caps.screenshots!.max}`);
-  for (const name of names) {
-    const bytes = readFileSync(join(dir, name));
-    if (bytes.length > caps.screenshots!.max_bytes!) problems.push(`${name}: ${bytes.length} bytes, over ${caps.screenshots!.max_bytes}`);
-    const size = pictureSize(bytes);
-    if (!size) {
-      problems.push(`${name}: not a PNG or JPEG`);
+function validateScreenshots(shotsDir: string): string[] {
+  if (!existsSync(shotsDir)) return ['screenshots/ directory missing: run `node tools/shoot.mjs`'];
+  const files = readdirSync(shotsDir).filter((f) => !f.startsWith('.')).sort();
+  const issues: string[] = [];
+  if (files.length < SHOT_BOUNDS.minCount || files.length > GATE_CAPS.screenshots!.max!) {
+    issues.push(`screenshots/ contains ${files.length} files (requires ${SHOT_BOUNDS.minCount}-${GATE_CAPS.screenshots!.max})`);
+  }
+  for (const name of files) {
+    const raw = readFileSync(join(shotsDir, name));
+    if (raw.length > GATE_CAPS.screenshots!.max_bytes!) {
+      issues.push(`${name}: ${raw.length} bytes exceeds ${GATE_CAPS.screenshots!.max_bytes}`);
+    }
+    const dim = readImageDimensions(raw);
+    if (!dim) {
+      issues.push(`${name}: not a valid PNG or JPEG`);
       continue;
     }
-    const long = Math.max(size.width, size.height);
-    const short = Math.min(size.width, size.height);
-    if (long > SHOT_RULES.longSide || short < SHOT_RULES.shortSide) problems.push(`${name}: ${size.width}x${size.height}; needs long side <= ${SHOT_RULES.longSide} and short side >= ${SHOT_RULES.shortSide}`);
+    const longSide = Math.max(dim.width, dim.height);
+    const shortSide = Math.min(dim.width, dim.height);
+    if (longSide > SHOT_BOUNDS.maxLong || shortSide < SHOT_BOUNDS.minShort) {
+      issues.push(`${name}: ${dim.width}x${dim.height} outside [short>=${SHOT_BOUNDS.minShort}, long<=${SHOT_BOUNDS.maxLong}]`);
+    }
   }
-  return problems;
+  return issues;
 }
 
-const problems = screenshotProblems(join(repoDir, 'screenshots'));
-if (problems.length > 0) {
-  console.error(`main.ts: Quill & the Paperfold Maze is not ready to hand in:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+const shotIssues = validateScreenshots(join(repoRoot, 'screenshots'));
+if (shotIssues.length > 0) {
+  console.error(`main.ts: cannot build dossier:\n${shotIssues.map((m) => `  - ${m}`).join('\n')}`);
   process.exit(1);
 }
 
-mkdirSync(outputDir, { recursive: true });
-cpSync(join(repoDir, 'game'), join(outputDir, 'game'), { recursive: true });
-cpSync(join(repoDir, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
+mkdirSync(destDir, { recursive: true });
+cpSync(join(repoRoot, 'game'), join(destDir, 'game'), { recursive: true });
+cpSync(join(repoRoot, 'screenshots'), join(destDir, 'screenshots'), { recursive: true });
 
 try {
-  writeFileSync(join(outputDir, 'dossier.json'), buildDossier(outputDir, caps));
-  console.log(`main.ts: Quill & the Paperfold Maze handed in to ${outputDir}`);
+  writeFileSync(join(destDir, 'dossier.json'), buildDossier(destDir, GATE_CAPS));
+  console.log(`main.ts: wrote Quill & the Paperfold Maze dossier to ${destDir}`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
-  console.error(`main.ts: no dossier.json written: ${err.message}`);
+  console.error(`main.ts: buildDossier failed: ${err.message}`);
   process.exitCode = 1;
 }

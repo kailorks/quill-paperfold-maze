@@ -1,43 +1,63 @@
-// Keyboard and mouse: held movement keys (the latest one pressed wins, and holding repeats steps),
-// one-shot action keys, and clicks in canvas pixels.
-const MOVES = {
-  ArrowUp: [0, -1], KeyW: [0, -1],
-  ArrowDown: [0, 1], KeyS: [0, 1],
-  ArrowLeft: [-1, 0], KeyA: [-1, 0],
-  ArrowRight: [1, 0], KeyD: [1, 0],
-};
+// Responsive keyboard and mouse input: latest-held movement priority stack, one-shot action
+// keys (Shears, Compass, Wax Flare, Atlas, Restart), mouse clicks, and live hover tracking.
 
-export function listenForInput(canvas, handlers) {
+export function bindMazeControls(canvas, handlers) {
   const held = [];
-  window.addEventListener('keydown', (e) => {
+
+  window.addEventListener('keydown', (ev) => {
     handlers.onAny();
-    const move = MOVES[e.code];
+    const move = MOVE_KEYS[ev.code];
     if (move) {
-      e.preventDefault();
-      if (!held.includes(e.code)) held.push(e.code);
-      if (!e.repeat) handlers.onMove(move);
+      ev.preventDefault();
+      if (!held.includes(ev.code)) held.push(ev.code);
+      if (!ev.repeat) handlers.onMove(move);
       return;
     }
-    if (e.repeat) return;
-    if (['Space', 'Enter'].includes(e.code)) e.preventDefault();
-    handlers.onAction(e.code);
+    if (ev.repeat) return;
+    if (ev.code === 'Space' || ev.code === 'Enter') ev.preventDefault();
+    handlers.onAction(ev.code);
   });
-  window.addEventListener('keyup', (e) => {
-    const i = held.indexOf(e.code);
-    if (i >= 0) held.splice(i, 1);
+
+  window.addEventListener('keyup', (ev) => {
+    const idx = held.indexOf(ev.code);
+    if (idx >= 0) held.splice(idx, 1);
   });
+
   window.addEventListener('blur', () => {
     held.length = 0;
   });
-  canvas.addEventListener('mousedown', (e) => {
+
+  canvas.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0) return;
     handlers.onAny();
-    const r = canvas.getBoundingClientRect();
-    handlers.onClick(e.clientX - r.left, e.clientY - r.top);
+    const rect = canvas.getBoundingClientRect();
+    handlers.onClick(ev.clientX - rect.left, ev.clientY - rect.top);
   });
+
+  canvas.addEventListener('mousemove', (ev) => {
+    if (!handlers.onHover) return;
+    const rect = canvas.getBoundingClientRect();
+    handlers.onHover(ev.clientX - rect.left, ev.clientY - rect.top);
+  });
+
+  canvas.addEventListener('mouseleave', () => {
+    if (handlers.onHover) handlers.onHover(-1, -1);
+  });
+
   return {
-    /** The direction of the most recently pressed key still held, or null. */
     heldMove() {
-      return held.length ? MOVES[held[held.length - 1]] : null;
+      return held.length > 0 ? MOVE_KEYS[held[held.length - 1]] : null;
     },
   };
 }
+
+const MOVE_KEYS = {
+  ArrowUp: [0, -1],
+  KeyW: [0, -1],
+  ArrowDown: [0, 1],
+  KeyS: [0, 1],
+  ArrowLeft: [-1, 0],
+  KeyA: [-1, 0],
+  ArrowRight: [1, 0],
+  KeyD: [1, 0],
+};
